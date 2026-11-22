@@ -37,6 +37,8 @@ function log(...a) {
   console.log(new Date().toISOString(), ...a);
 }
 
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+
 function loadConfig() {
   if (!existsSync(CONFIG_PATH)) {
     log("ERROR: config.json not found at", CONFIG_PATH);
@@ -96,6 +98,23 @@ async function sendTelegram(cfg, text) {
   });
   if (!r.ok) log("Telegram send failed:", JSON.stringify(r));
   return r.ok;
+}
+
+// Send an urgent alert several times (default 3, ~1 min apart) so it's hard to
+// miss / keeps an Android alarm-automation firing. Deduping happens at the call
+// site after the first send succeeds.
+async function sendUrgent(cfg, text) {
+  const rep = cfg.alertRepeat || {};
+  const count = Number.isInteger(rep.count) && rep.count > 0 ? rep.count : 1;
+  const gapMs = (Number.isInteger(rep.gapSeconds) ? rep.gapSeconds : 60) * 1000;
+  let firstOk = false;
+  for (let k = 0; k < count; k++) {
+    const tag = count > 1 ? `\n\n🔁 alert ${k + 1} of ${count}` : "";
+    const ok = await sendTelegram(cfg, text + tag);
+    if (k === 0) firstOk = ok;
+    if (k < count - 1) await sleep(gapMs);
+  }
+  return firstOk;
 }
 
 async function getChatIds(cfg) {
@@ -233,6 +252,7 @@ function escapeHtml(s) {
 
 function premiumAlert(r, cfg) {
   return (
+    `🚨 <b>DOOMSDAY TICKET ALERT</b> 🚨\n` +
     `🎯 <b>YOUR SCREEN IS OPEN — Avengers: Doomsday</b>\n\n` +
     `<b>${escapeHtml(r.target.label)}</b>\n` +
     `Detected format: <b>${escapeHtml(r.premiumHit)}</b>\n` +
@@ -258,6 +278,7 @@ function buildHeartbeat(results, cfg) {
 
 function newFormatAlert(r, cfg, fresh) {
   return (
+    `🚨 <b>DOOMSDAY TICKET ALERT</b> 🚨\n` +
     `🆕 <b>New show type at ${escapeHtml(r.matchedVenue)} — check if it's your screen!</b>\n\n` +
     `<b>${escapeHtml(r.target.label)}</b>\n` +
     `New format(s) just listed: <b>${escapeHtml(fresh.join(" | "))}</b>\n` +
@@ -329,7 +350,7 @@ async function main() {
     if (r.premiumHit && r.langOk) {
       const sig = `premium|${key}|${r.premiumHit}`;
       if (!state.alerted[sig]) {
-        if (await sendTelegram(cfg, premiumAlert(r, cfg))) {
+        if (await sendUrgent(cfg, premiumAlert(r, cfg))) {
           state.alerted[sig] = now;
           fired = true;
           log(`  >>> PREMIUM ALERT sent: ${sig}`);
@@ -346,7 +367,7 @@ async function main() {
       if (fresh.length) {
         const sig = `new|${key}|${fresh.slice().sort().join("~")}`;
         if (!state.alerted[sig]) {
-          if (await sendTelegram(cfg, newFormatAlert(r, cfg, fresh))) {
+          if (await sendUrgent(cfg, newFormatAlert(r, cfg, fresh))) {
             state.alerted[sig] = now;
             log(`  >>> NEW-FORMAT ALERT sent: ${sig}`);
           }

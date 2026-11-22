@@ -12,6 +12,8 @@
 
   "heartbeat": { "enabled": true, "hourIST": 9 },
 
+  "alertRepeat": { "count": 3, "gapSeconds": 60 },
+
   "targets": [
     {
       "label": "Prasads Multiplex — Screen 6 (PCX)",
